@@ -1,0 +1,35 @@
+"""
+FingerPay - Configuration Module
+
+Loads environment variables and provides configuration constants
+"""
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# Load .env file if it exists
+def load_env_file():
+    """Load environment variables from .env file"""
+    env_path = Path(__file__).parent / '.env'
+    if env_path.exists():
+        load_dotenv(env_path)
+    else:
+        # Try loading from parent directory
+        load_dotenv()
+
+# Load .env on module import
+load_env_file()
+
+# Configuration constants
+SUPABASE_URL = os.getenv("SUPABASE_URL", "")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
+DEBUG = os.getenv("DEBUG", "False").lower() == "true"
+
+if __name__ == "__main__":
+    print("FingerPay Configuration")
+    print("=" * 50)
+    print("Environment variables loaded from .env")
+    print(f"Supabase URL: {SUPABASE_URL[:40]}..." if SUPABASE_URL else "SUPABASE_URL not set")
+    print(f"Debug Mode: {DEBUG}")
+    print("=" * 50)

@@ -1,0 +1,29 @@
+# FingerPay v3.0 - Requirements
+PyQt5>=5.15.0
+bcrypt>=4.0.0
+cryptography>=41.0.0
+
+# Barcode scanning (webcam)
+opencv-python>=4.8.0
+pyzbar>=0.1.9
+
+# Serial communication (ESP32 + R307S fingerprint sensor)
+pyserial>=3.5
+
+# HTTP requests (Open Food Facts API)
+requests>=2.28.0
+
+# Invoice generation
+reportlab>=4.0.0
+qrcode>=8.0.0
+Pillow>=9.0.0
+
+# OTP via email (optional - configure SMTP in admin_panel.py)
+# Built-in smtplib used (no extra package needed)
+
+# Fingerprint API server (ESP32 → Flask → Supabase PostgreSQL)
+flask>=3.0.0
+
+# Supabase + PostgreSQL support
+supabase>=2.0.0
+python-dotenv>=1.0.0

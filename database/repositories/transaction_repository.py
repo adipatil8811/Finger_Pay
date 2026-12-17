@@ -1,0 +1,243 @@
+"""
+FingerPay – Transaction Repository (Supabase-backed)
+=====================================================
+Handles persisting completed payments to Supabase.
+
+Functions
+---------
+save_wallet_transaction     — Save a fingerprint-authenticated wallet payment.
+save_topup_transaction      — Save a Razorpay wallet top-up credit.
+save_razorpay_transaction   — Legacy: Saves a Razorpay payment (kept for back-compat).
+process_transaction         — Legacy: wallet-deduction path (kept for back-compat).
+"""
+
+import logging
+from datetime import datetime, timezone
+
+log = logging.getLogger("fingerpay.transactions")
+
+
+def save_razorpay_transaction(
+    *,
+    customer_id:    int,
+    amount:         float,
+    invoice_number: str,
+    order_id:       str,
+    payment_id:     str,
+    currency:       str = "INR",
+    payment_method: str = "Razorpay+Fingerprint",
+    status:         str = "SUCCESS",
+) -> bool:
+    """
+    Persist a completed Razorpay payment to Supabase.
+
+    Parameters
+    ----------
+    customer_id    : FK to customers.id
+    amount         : Total amount in INR (float, e.g. 850.0)
+    invoice_number : Unique invoice string (e.g. "INV-1722958200")
+    order_id       : Razorpay order ID (e.g. "order_ABC123")
+    payment_id     : Razorpay payment ID (e.g. "pay_XYZ456")
+    currency       : "INR" by default
+    payment_method : Descriptive label stored in the DB
+    status         : "SUCCESS" by default
+
+    Returns
+    -------
+    True on success, False on any DB error.
+    """
+    from database.supabase_client import get_client
+
+    try:
+        client = get_client()
+        row = {
+            "customer_id":    customer_id,
+            "amount":         amount,
+            "payment_method": payment_method,
+            "status":         status,
+            "invoice_number": invoice_number,
+            "order_id":       order_id,
+            "payment_id":     payment_id,
+            "currency":       currency,
+            "timestamp":      datetime.now(timezone.utc).isoformat(),
+        }
+        resp = client.table("transactions").insert(row).execute()
+        if resp.data:
+            log.info(
+                "Transaction saved: invoice=%s  payment_id=%s  amount=₹%.2f",
+                invoice_number, payment_id, amount,
+            )
+            return True
+        else:
+            log.error("Transaction insert returned no data: %s", resp)
+            return False
+
+    except Exception as exc:
+        log.error("Failed to save transaction: %s", exc)
+        return False
+
+
+# ─── New wallet transaction functions ─────────────────────────────────────────
+
+def save_wallet_transaction(
+    *,
+    transaction_reference: str,
+    sender_user_id:        int,
+    receiver_merchant_id:  int,
+    amount:                float,
+    balance_before:        float,
+    balance_after:         float,
+    registered_mobile_used: str = "",
+    status:                str = "SUCCESS",
+) -> bool:
+    """
+    Save a fingerprint-authenticated wallet payment to the wallet_transactions table.
+    """
+    from database.supabase_client import get_client
+
+    try:
+        client = get_client()
+        row_data = {
+            "transaction_reference": transaction_reference,
+            "sender_user_id":        sender_user_id,
+            "receiver_merchant_id":  receiver_merchant_id,
+            "amount":                amount,
+            "transaction_type":      "PAYMENT",
+            "status":                status,
+            "balance_before":        balance_before,
+            "balance_after":         balance_after,
+        }
+        if registered_mobile_used:
+            row_data["registered_mobile_used"] = registered_mobile_used
+
+        try:
+            resp = client.table("wallet_transactions").insert(row_data).execute()
+        except Exception:
+            # Fallback if registered_mobile_used column is not yet in Supabase schema
+            row_data.pop("registered_mobile_used", None)
+            resp = client.table("wallet_transactions").insert(row_data).execute()
+
+        if resp.data:
+            log.info(
+                "Wallet transaction saved: ref=%s amount=₹%.2f mobile=%s",
+                transaction_reference, amount, registered_mobile_used,
+            )
+            return True
+        log.error("wallet_transactions insert returned no data")
+        return False
+    except Exception as exc:
+        log.error("save_wallet_transaction error: %s", exc)
+        return False
+
+
+def save_topup_transaction(
+    *,
+    transaction_reference: str,
+    customer_id:           int,
+    amount:                float,
+    balance_before:        float,
+    balance_after:         float,
+    razorpay_order_id:     str = "",
+    razorpay_payment_id:   str = "",
+) -> bool:
+    """
+    Save a Razorpay wallet top-up credit to the wallet_transactions table.
+
+    Parameters
+    ----------
+    transaction_reference : UUID string generated by wallet_service
+    customer_id           : customers.id being credited
+    amount                : INR amount credited
+    balance_before        : Balance before top-up
+    balance_after         : Balance after top-up
+    razorpay_order_id     : Razorpay order ID for audit
+    razorpay_payment_id   : Razorpay payment ID for audit
+    """
+    from database.supabase_client import get_client
+
+    try:
+        client = get_client()
+        resp = client.table("wallet_transactions").insert({
+            "transaction_reference": transaction_reference,
+            "sender_user_id":        customer_id,
+            "receiver_merchant_id":  None,
+            "amount":                amount,
+            "transaction_type":      "TOPUP",
+            "status":                "SUCCESS",
+            "balance_before":        balance_before,
+            "balance_after":         balance_after,
+            "razorpay_order_id":     razorpay_order_id  or None,
+            "razorpay_payment_id":   razorpay_payment_id or None,
+        }).execute()
+        if resp.data:
+            log.info(
+                "Top-up transaction saved: ref=%s amount=₹%.2f",
+                transaction_reference, amount,
+            )
+            return True
+        log.error("wallet_transactions top-up insert returned no data")
+        return False
+    except Exception as exc:
+        log.error("save_topup_transaction error: %s", exc)
+        return False
+
+
+# ─── Legacy wallet path (kept for backward compatibility) ─────────────────────
+
+def process_transaction(
+    customer_id: int,
+    amount: float,
+    payment_method: str,
+    invoice_number: str,
+) -> bool:
+    """
+    Legacy wallet-deduction flow.
+    Deducts ``amount`` from the customer's balance and logs the transaction.
+    Preserved so any code that still calls this function continues to work.
+    """
+    from database.supabase_client import get_client
+
+    try:
+        client = get_client()
+
+        # Read balance
+        resp = (
+            client.table("customers")
+            .select("balance")
+            .eq("id", customer_id)
+            .execute()
+        )
+        if not resp.data:
+            log.warning("process_transaction: customer_id=%d not found", customer_id)
+            return False
+
+        current_balance = float(resp.data[0]["balance"])
+        if current_balance < amount:
+            log.warning(
+                "process_transaction: insufficient balance (%.2f < %.2f)",
+                current_balance, amount,
+            )
+            return False
+
+        # Deduct
+        new_balance = current_balance - amount
+        client.table("customers").update({"balance": new_balance}).eq("id", customer_id).execute()
+
+        # Log
+        client.table("transactions").insert({
+            "customer_id":    customer_id,
+            "amount":         amount,
+            "payment_method": payment_method,
+            "status":         "SUCCESS",
+            "invoice_number": invoice_number,
+        }).execute()
+
+        log.info(
+            "Wallet transaction: customer_id=%d  amount=₹%.2f  new_balance=₹%.2f",
+            customer_id, amount, new_balance,
+        )
+        return True
+
+    except Exception as exc:
+        log.error("process_transaction error: %s", exc)
+        return False

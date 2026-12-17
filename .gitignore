@@ -1,0 +1,29 @@
+# Environment variables & secrets
+.env
+.env.*.local
+
+# Virtual environments
+.venv/
+venv/
+env/
+.conda/
+
+# Python caches & bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local runtime data & generated documents
+database/fingerpay_data.json
+database/*.tmp
+invoices/*.pdf
+statements/*.pdf
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
